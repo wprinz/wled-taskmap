@@ -1479,6 +1479,21 @@ async def _handle_webhook(hass, webhook_id: str, request) -> None:
     await manager.push()
 
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register the card as soon as the integration loads.
+
+    Doing this here instead of only in async_setup_entry closes the window where
+    the frontend serves index.html (which bakes in the extra JS URLs) before the
+    config entry has finished setting up -- a page loaded in that window never
+    fetches the card and shows "Configuration error" until a full reload.
+    """
+    await _async_setup_shared(hass)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await _async_setup_shared(hass)
 
