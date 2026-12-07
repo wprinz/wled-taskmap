@@ -264,3 +264,8 @@ Mapped LEDs may stay dark until you power-cycle the strip or set a WLED preset.
 ### Value Gradient (fork extension)
 
 Select **Value Gradient** in the effect chips, choose one or more LEDs and a numeric entity, set the minimum and maximum, and choose gradient (two endpoint colors) or rainbow. Every selected LED shows the same color based on the current sensor value. Values outside the range are clamped; unknown or unavailable values deactivate the rule. For example, 0–600 W with red and green endpoints shows yellow at 300 W. Unlike Fill, the minimum value displays the first color instead of turning the LEDs off. The effect can be configured even while a sensor is unavailable.
+
+
+### Dynamic numeric bounds (0.19.2)
+
+Fill and Value Gradient support optional minimum and maximum entity IDs. Leave either blank to use its fixed number. A finite numeric entity state overrides the corresponding fixed value, including negative values and zero. Unavailable, missing or non-numeric states use the fixed fallback. If the resolved range is reversed or equal, both fixed bounds are used. Bound entities are watched for changes, so the display updates even if the primary sensor is unchanged. For forecast attributes or Jinja calculations, create Home Assistant template sensors and select those entities. Ensure all three sensors use the same units. Existing rules need no migration.

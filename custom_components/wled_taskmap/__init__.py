@@ -44,6 +44,8 @@ from .const import (
     CONF_NOTIFY,
     CONF_FILL_MAX,
     CONF_FILL_MIN,
+    CONF_FILL_MIN_ENTITY,
+    CONF_FILL_MAX_ENTITY,
     CONF_FOR_MINUTES,
     CONF_HOST,
     CONF_LED,
@@ -124,6 +126,8 @@ def normalize_rule(rule: dict) -> dict:
     return {
         CONF_FILL_MIN: fill_min,
         CONF_FILL_MAX: fill_max,
+        CONF_FILL_MIN_ENTITY: str(rule.get(CONF_FILL_MIN_ENTITY) or "").strip(),
+        CONF_FILL_MAX_ENTITY: str(rule.get(CONF_FILL_MAX_ENTITY) or "").strip(),
         CONF_COLOR2: color2,
         CONF_ENABLED: bool(rule.get(CONF_ENABLED, True)),
         CONF_NAME_: str(rule.get(CONF_NAME_, "") or "")[:60],
@@ -416,6 +420,21 @@ class TaskMapManager:
         for entity_id in {r[CONF_ENTITY_ID] for r in self.rules if r[CONF_ENTITY_ID]}:
             self.refresh_entity(entity_id)
 
+    def _fill_bounds(self, rule: dict) -> tuple[float, float]:
+        """Resolve optional entity bounds, falling back to the fixed pair."""
+        fixed = (rule[CONF_FILL_MIN], rule[CONF_FILL_MAX])
+        bounds = []
+        for key, fallback in zip((CONF_FILL_MIN_ENTITY, CONF_FILL_MAX_ENTITY), fixed):
+            entity = rule.get(key)
+            state = self.hass.states.get(entity) if entity else None
+            try:
+                value = float(state.state) if state else fallback
+            except (TypeError, ValueError):
+                value = fallback
+            bounds.append(value if math.isfinite(value) else fallback)
+        lo, hi = bounds
+        return (lo, hi) if hi > lo else fixed
+
     @property
     def active_alerts(self) -> dict[int, tuple[str, str]]:
         """Return led -> (color, effect) for everything currently alerting."""
@@ -431,7 +450,7 @@ class TaskMapManager:
                     val = None
                 if val is None or not math.isfinite(val):
                     continue
-                lo, hi = rule[CONF_FILL_MIN], rule[CONF_FILL_MAX]
+                lo, hi = self._fill_bounds(rule)
                 frac = max(0.0, min(1.0, (val - lo) / (hi - lo)))
                 block = sorted(rule[CONF_LEDS])
                 if rule[CONF_EFFECT] == "value_gradient":
@@ -974,7 +993,7 @@ class TaskMapManager:
     def _check_missing_entities(self) -> None:
         """Raise a Repairs issue for rules watching entities that don't exist."""
         registry = er.async_get(self.hass)
-        watched = {r[CONF_ENTITY_ID] for r in self.rules if r[CONF_ENTITY_ID]}
+        watched = {r[key] for r in self.rules for key in (CONF_ENTITY_ID, CONF_FILL_MIN_ENTITY, CONF_FILL_MAX_ENTITY) if r.get(key)}
         for entity_id in watched:
             issue_id = f"missing_{self.entry.entry_id}_{entity_id}"
             missing = (
@@ -1005,7 +1024,7 @@ class TaskMapManager:
             if event.data.get("action") == "remove":
                 # A watched entity was deleted: surface a Repairs issue now
                 if any(
-                    r[CONF_ENTITY_ID] == event.data.get("entity_id")
+                    event.data.get("entity_id") in (r[CONF_ENTITY_ID], r.get(CONF_FILL_MIN_ENTITY), r.get(CONF_FILL_MAX_ENTITY))
                     for r in self.rules
                 ):
                     self._check_missing_entities()
@@ -1016,10 +1035,11 @@ class TaskMapManager:
             new = event.data.get("entity_id")
             if not old or not new or old == new:
                 return
-            if not any(r[CONF_ENTITY_ID] == old for r in self.rules):
+            keys = (CONF_ENTITY_ID, CONF_FILL_MIN_ENTITY, CONF_FILL_MAX_ENTITY)
+            if not any(r.get(key) == old for r in self.rules for key in keys):
                 return
             rules = [
-                {**r, CONF_ENTITY_ID: new} if r[CONF_ENTITY_ID] == old else r
+                {**r, **{key: new for key in keys if r.get(key) == old}}
                 for r in self.rules
             ]
             _LOGGER.info("Watched entity renamed %s -> %s; updating rules", old, new)
@@ -1055,6 +1075,7 @@ class TaskMapManager:
         entity_ids = sorted(
             {r[CONF_ENTITY_ID] for r in self.rules if r[CONF_ENTITY_ID]}
             | {r[CONF_COND_ENTITY] for r in self.rules if r.get(CONF_COND_ENTITY)}
+            | {r[key] for r in self.rules for key in (CONF_FILL_MIN_ENTITY, CONF_FILL_MAX_ENTITY) if r.get(key)}
         )
         if entity_ids:
 
@@ -1197,6 +1218,8 @@ def ws_get_config(hass, connection, msg) -> None:
                 vol.Optional(CONF_FOR_MINUTES, default=0): vol.Coerce(float),
                 vol.Optional(CONF_FILL_MIN, default=0): vol.Coerce(float),
                 vol.Optional(CONF_FILL_MAX, default=100): vol.Coerce(float),
+                vol.Optional(CONF_FILL_MIN_ENTITY, default=""): str,
+                vol.Optional(CONF_FILL_MAX_ENTITY, default=""): str,
                 vol.Optional(CONF_COLOR2, default=""): str,
                 vol.Optional(CONF_ENABLED, default=True): bool,
                 vol.Optional(CONF_NAME_, default=""): str,

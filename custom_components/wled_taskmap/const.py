@@ -20,6 +20,8 @@ CONF_COND_STATE = "cond_state"  # ...entity is in this state (default "on")
 CONF_NOTIFY = "notify"  # optional notify service (without "notify." prefix)
 CONF_FOR_MINUTES = "for_minutes"  # flap protection: condition must hold this long
 CONF_FILL_MIN = "fill_min"  # fill effect: value mapped to 0% of the LED block
+CONF_FILL_MIN_ENTITY = "fill_min_entity"
+CONF_FILL_MAX_ENTITY = "fill_max_entity"
 CONF_FILL_MAX = "fill_max"  # fill effect: value mapped to 100% of the LED block
 
 # Quiet hours (entry options)
