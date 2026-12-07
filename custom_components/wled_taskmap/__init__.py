@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from datetime import timedelta
 from pathlib import Path
 
@@ -108,7 +109,8 @@ def normalize_rule(rule: dict) -> dict:
 
     def _num(key, default):
         try:
-            return float(rule.get(key, default))
+            value = float(rule.get(key, default))
+            return value if math.isfinite(value) else default
         except (ValueError, TypeError):
             return default
 
@@ -321,11 +323,10 @@ class TaskMapManager:
         if state is None:
             return False
         value = state.state
-        if rule.get(CONF_EFFECT) == "fill":
-            # Fill rules are "on" whenever the entity reports a number
+        if rule.get(CONF_EFFECT) in ("fill", "value_gradient"):
+            # Numeric effects are active only for finite sensor values.
             try:
-                float(value)
-                return True
+                return math.isfinite(float(value))
             except (ValueError, TypeError):
                 return False
         tokens = [
@@ -422,17 +423,25 @@ class TaskMapManager:
         for idx, rule in enumerate(self.rules):
             if not self.rule_alerts.get(idx):
                 continue
-            if rule[CONF_EFFECT] == "fill":
+            if rule[CONF_EFFECT] in ("fill", "value_gradient"):
                 state = self.hass.states.get(rule[CONF_ENTITY_ID])
                 try:
                     val = float(state.state) if state else None
                 except (ValueError, TypeError):
                     val = None
-                if val is None:
+                if val is None or not math.isfinite(val):
                     continue
                 lo, hi = rule[CONF_FILL_MIN], rule[CONF_FILL_MAX]
                 frac = max(0.0, min(1.0, (val - lo) / (hi - lo)))
                 block = sorted(rule[CONF_LEDS])
+                if rule[CONF_EFFECT] == "value_gradient":
+                    color2 = rule.get(CONF_COLOR2, "")
+                    color = (_rainbow(frac) if color2 == "RAINBOW" else
+                             _lerp_color(rule[CONF_COLOR], color2, frac) if color2 else
+                             rule[CONF_COLOR])
+                    for led in block:
+                        leds[led] = (color, "solid")
+                    continue
                 lit = round(frac * len(block))
                 for pos, led in enumerate(block[:lit]):
                     leds[led] = (_rule_color_at(rule, pos, len(block)), "solid")
@@ -926,7 +935,7 @@ class TaskMapManager:
             and "logbook" in self.hass.config.components
         )
         for idx, rule in enumerate(self.rules):
-            if rule[CONF_EFFECT] == "fill" or not rule[CONF_ENTITY_ID]:
+            if rule[CONF_EFFECT] in ("fill", "value_gradient") or not rule[CONF_ENTITY_ID]:
                 continue  # fill bars / static rules: logging would be noise
             now = bool(self.rule_alerts.get(idx))
             before = self._last_logged.get(idx)
