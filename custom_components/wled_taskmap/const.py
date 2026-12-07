@@ -39,7 +39,7 @@ DEFAULT_ALERT_STATES = "unavailable,unknown,error,problem"
 DEFAULT_EFFECT = "solid"
 OFF_COLOR = "000000"
 
-EFFECTS = ["solid", "blink", "pulse", "fill"]
+EFFECTS = ["solid", "blink", "pulse", "fill", "value_gradient"]
 QUIET_MODES = ["off", "dim", "hide", "strip_off"]
 DIM_FACTOR = 0.25
 PULSE_LOW_FACTOR = 0.15

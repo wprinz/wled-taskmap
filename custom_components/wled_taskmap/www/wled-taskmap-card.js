@@ -184,7 +184,7 @@ class WledTaskmapCard extends HTMLElement {
       type: "wled_taskmap/test_rule",
       entry_id: this._entry.entry_id,
       leds: r.leds,
-      color: r.color,
+      color: r.effect === "value_gradient" ? WledTaskmapCard._ruleColorAt(r, r.leds[0], this._hass.states[r.entity_id]?.state).slice(1).toUpperCase() : r.color,
     });
   }
 
@@ -316,8 +316,11 @@ class WledTaskmapCard extends HTMLElement {
     if (!isStatic && (!entity || !this._hass.states[entity])) return this._flash("Pick a valid entity");
     if (!leds.length) return this._flash("Tap some LEDs on the strip first");
     const isTodo = entity.startsWith("todo.");
-    const isFill = this._form.effect === "fill";
-    if (isStatic && isFill) return this._flash("Fill needs a sensor — pick another effect");
+    const isGradient = this._form.effect === "value_gradient";
+    const isFill = this._form.effect === "fill" || isGradient;
+    if (isStatic && isFill) return this._flash("Numeric effects need a sensor");
+    if (isGradient && this._form.colorStyle === "single") return this._flash("Choose gradient or rainbow colors");
+    if (isFill && (!Number.isFinite(Number(this._form.fillMin)) || !Number.isFinite(Number(this._form.fillMax)) || Number(this._form.fillMax) <= Number(this._form.fillMin))) return this._flash("Maximum must be greater than minimum");
     const cond = (this._form.condEntity || "").trim();
     if (cond && !this._hass.states[cond]) return this._flash("The 'only while' entity doesn't exist");
     if (!isStatic && !isTodo && !isFill && !this._form.states.size) return this._flash("Pick at least one state");
@@ -329,7 +332,7 @@ class WledTaskmapCard extends HTMLElement {
       effect: this._form.effect || "solid",
       for_minutes: Math.max(0, parseFloat(this._form.forMin) || 0),
       fill_min: parseFloat(this._form.fillMin) || 0,
-      fill_max: parseFloat(this._form.fillMax) || 100,
+      fill_max: Number.isFinite(parseFloat(this._form.fillMax)) ? parseFloat(this._form.fillMax) : 100,
       color2: this._form.colorStyle === "rainbow" ? "RAINBOW"
         : this._form.colorStyle === "gradient" ? this._form.color2.replace("#", "").toUpperCase() : "",
       name: (this._form.name || "").trim(),
@@ -424,7 +427,8 @@ class WledTaskmapCard extends HTMLElement {
     // Gradient/rainbow-aware color for selected LED i (matches backend hue blending)
     const sel = [...this._selected].sort((a, b) => a - b);
     const pos = sel.indexOf(i), n = sel.length;
-    const t = n > 1 ? pos / (n - 1) : 0;
+    const t = this._form.effect === "value_gradient" ? WledTaskmapCard._valueFraction(this._hass.states[this._form.entity.trim()]?.state, this._form.fillMin, this._form.fillMax) : n > 1 ? pos / (n - 1) : 0;
+    if (t === null) return "#000000";
     if (this._form.colorStyle === "rainbow") return WledTaskmapCard._hsv2hex(0.75 * t, 1, 1);
     if (this._form.colorStyle === "gradient") {
       const [h1, s1, v1] = WledTaskmapCard._hex2hsv(this._form.color);
@@ -436,10 +440,17 @@ class WledTaskmapCard extends HTMLElement {
     return this._form.color;
   }
 
-  static _ruleColorAt(rule, i) {
+  static _valueFraction(value, min, max) {
+    const v = Number(value), lo = Number(min), hi = Number(max);
+    if (value == null || String(value).trim() === "" || ![v, lo, hi].every(Number.isFinite) || hi <= lo) return null;
+    return Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+  }
+
+  static _ruleColorAt(rule, i, value) {
     const block = [...rule.leds].sort((a, b) => a - b);
     const pos = block.indexOf(i), n = block.length;
-    const t = n > 1 ? pos / (n - 1) : 0;
+    const t = rule.effect === "value_gradient" ? WledTaskmapCard._valueFraction(value, rule.fill_min ?? 0, rule.fill_max ?? 100) : n > 1 ? pos / (n - 1) : 0;
+    if (t === null) return "#000000";
     if (rule.color2 === "RAINBOW") return WledTaskmapCard._hsv2hex(0.75 * t, 1, 1);
     if (rule.color2) {
       const [h1, s1, v1] = WledTaskmapCard._hex2hsv("#" + rule.color);
@@ -454,7 +465,7 @@ class WledTaskmapCard extends HTMLElement {
   _ledColor(i) {
     if (this._selected.has(i)) return null; // selection style wins
     for (let r = this._rules.length - 1; r >= 0; r--) {
-      if (this._rules[r].leds.includes(i)) return WledTaskmapCard._ruleColorAt(this._rules[r], i);
+      if (this._rules[r].leds.includes(i)) return WledTaskmapCard._ruleColorAt(this._rules[r], i, this._hass.states[this._rules[r].entity_id]?.state);
     }
     return null;
   }
@@ -466,7 +477,8 @@ class WledTaskmapCard extends HTMLElement {
       return;
     }
     const n = this._entry.led_count || 30;
-    const isFill = this._form.effect === "fill";
+    const isGradient = this._form.effect === "value_gradient";
+    const isFill = this._form.effect === "fill" || isGradient;
     const entId = this._form.entity.trim();
     const editingTodo = !isFill && entId.startsWith("todo.");
     const entState = this._hass.states[entId];
@@ -508,6 +520,8 @@ class WledTaskmapCard extends HTMLElement {
       const name = r.name || (isStatic ? "Static light" : this._hass.states[r.entity_id]?.attributes?.friendly_name || r.entity_id);
       const when = isStatic
         ? "always lit"
+        : r.effect === "value_gradient"
+        ? `color follows ${r.fill_min ?? 0}–${r.fill_max ?? 100}`
         : r.effect === "fill"
         ? `fills ${r.fill_min ?? 0}–${r.fill_max ?? 100}`
         : r.entity_id.startsWith("todo.")
@@ -559,10 +573,10 @@ class WledTaskmapCard extends HTMLElement {
           : `<input class="entity" list="entities" placeholder="Start typing… e.g. sensor.printer" value="${esc(this._form.entity)}">
         <datalist id="entities">${entityOptions}</datalist>`}
         ${this._form.static ? "" : isFill
-          ? `<div class="step"><span class="num">3</span> Fill the LEDs as its value goes from
+          ? `<div class="step"><span class="num">3</span> ${isGradient ? "Change LED color as its value goes from" : "Fill the LEDs as its value goes from"}
              <input type="number" class="fillmin" value="${this._form.fillMin}" style="width:64px"> to
              <input type="number" class="fillmax" value="${this._form.fillMax}" style="width:64px"></div>
-             <div class="hint">Progress bar: at the first value no LEDs are lit, at the second all selected LEDs are. E.g. 0 to 100 for a print-progress sensor.</div>`
+             <div class="hint">${isGradient ? "All selected LEDs show the same color based on the sensor value. Unknown or unavailable values deactivate the rule." : "Progress bar: at the first value no LEDs are lit, at the second all selected LEDs are. E.g. 0 to 100 for a print-progress sensor."}</div>`
           : editingTodo
           ? `<div class="hint">To-do list: lights up whenever it has pending items.</div>`
           : isNumeric
@@ -595,8 +609,8 @@ class WledTaskmapCard extends HTMLElement {
           ${this._form.colorStyle !== "rainbow" ? `<input type="color" class="color" value="${this._form.color}">` : ""}
           ${this._form.colorStyle === "gradient" ? `→ <input type="color" class="color2" value="${this._form.color2}">` : ""}
           <span class="chips" style="display:inline-flex;margin-left:10px">
-            ${["solid","blink","pulse","fill"].map((e) =>
-              `<button class="chip ${this._form.effect === e ? "on" : ""}" data-effect="${e}">${e}</button>`).join("")}
+            ${["solid","blink","pulse","fill","value_gradient"].map((e) =>
+              `<button class="chip ${this._form.effect === e ? "on" : ""}" data-effect="${e}">${e === "value_gradient" ? "Value Gradient" : e}</button>`).join("")}
           </span></div>
         <div class="step"><ha-icon icon="mdi:tag-outline"></ha-icon> Name (optional)
           <input class="rulename" placeholder="e.g. Printer health" value="${esc(this._form.name || "")}" style="width:200px;background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:6px;padding:5px 6px"></div>
@@ -787,7 +801,7 @@ class WledTaskmapCard extends HTMLElement {
     });
     root.querySelector("[data-static]")?.addEventListener("click", () => {
       this._form.static = !this._form.static;
-      if (this._form.static && this._form.effect === "fill") this._form.effect = "solid";
+      if (this._form.static && ["fill", "value_gradient"].includes(this._form.effect)) this._form.effect = "solid";
       this._render();
     });
     root.querySelector(".cancel")?.addEventListener("click", () => this._closeForm());
@@ -840,7 +854,12 @@ class WledTaskmapCard extends HTMLElement {
     root.querySelectorAll("[data-info]").forEach((el) =>
       el.addEventListener("click", () => this._moreInfo(el.dataset.info)));
     root.querySelectorAll("[data-effect]").forEach((b) =>
-      b.addEventListener("click", () => { this._form.effect = b.dataset.effect; this._render(); }));
+      b.addEventListener("click", () => {
+        if (this._form.static && ["fill", "value_gradient"].includes(b.dataset.effect)) return this._flash("Numeric effects need a sensor");
+        this._form.effect = b.dataset.effect;
+        if (this._form.effect === "value_gradient" && this._form.colorStyle === "single") this._form.colorStyle = "gradient";
+        this._render();
+      }));
     root.querySelector(".settingsbtn")?.addEventListener("click", () => {
       this._showSettings = !this._showSettings; this._render();
     });
@@ -902,7 +921,7 @@ class WledTaskmapCard extends HTMLElement {
     const entity = root.querySelector(".entity");
     entity?.addEventListener("change", () => { this._form.entity = entity.value; this._render(); });
     entity?.addEventListener("input", () => { this._form.entity = entity.value; });
-    root.querySelectorAll(".chip").forEach((c) =>
+    root.querySelectorAll(".chip[data-state]").forEach((c) =>
       c.addEventListener("click", () => {
         const s = c.dataset.state;
         this._form.states.has(s) ? this._form.states.delete(s) : this._form.states.add(s);
@@ -940,9 +959,9 @@ class WledTaskmapCard extends HTMLElement {
     const formin = root.querySelector(".formin");
     formin?.addEventListener("change", () => { this._form.forMin = formin.value; });
     const fmin = root.querySelector(".fillmin");
-    fmin?.addEventListener("change", () => { this._form.fillMin = fmin.value; });
+    fmin?.addEventListener("change", () => { this._form.fillMin = fmin.value; this._render(); });
     const fmax = root.querySelector(".fillmax");
-    fmax?.addEventListener("change", () => { this._form.fillMax = fmax.value; });
+    fmax?.addEventListener("change", () => { this._form.fillMax = fmax.value; this._render(); });
   }
 }
 

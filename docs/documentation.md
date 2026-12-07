@@ -259,3 +259,8 @@ Add the integration once per WLED device (each with its own IP). Add one card pe
 3. Uninstall via HACS, restart HA.
 
 Mapped LEDs may stay dark until you power-cycle the strip or set a WLED preset.
+
+
+### Value Gradient (fork extension)
+
+Select **Value Gradient** in the effect chips, choose one or more LEDs and a numeric entity, set the minimum and maximum, and choose gradient (two endpoint colors) or rainbow. Every selected LED shows the same color based on the current sensor value. Values outside the range are clamped; unknown or unavailable values deactivate the rule. For example, 0–600 W with red and green endpoints shows yellow at 300 W. Unlike Fill, the minimum value displays the first color instead of turning the LEDs off. The effect can be configured even while a sensor is unavailable.
