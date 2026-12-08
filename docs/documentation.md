@@ -269,3 +269,8 @@ Select **Value Gradient** in the effect chips, choose one or more LEDs and a num
 ### Dynamic numeric bounds (0.19.2)
 
 Fill and Value Gradient support optional minimum and maximum entity IDs. Leave either blank to use its fixed number. A finite numeric entity state overrides the corresponding fixed value, including negative values and zero. Unavailable, missing or non-numeric states use the fixed fallback. If the resolved range is reversed or equal, both fixed bounds are used. Bound entities are watched for changes, so the display updates even if the primary sensor is unchanged. For forecast attributes or Jinja calculations, create Home Assistant template sensors and select those entities. Ensure all three sensors use the same units. Existing rules need no migration.
+
+
+### Visual device selection (0.19.3)
+
+Edit a WLED Task Map dashboard card in the visual card editor and select **WLED device**. The dropdown lists configured WLED Task Map instances by title and host, including offline instances. Selecting one stores its `entry_id` in the card configuration. Add a separate card for each device. Automatic mode preserves the legacy first-device behavior; existing explicit IDs remain unchanged. Refresh devices reloads the list without changing the saved selection.

@@ -1178,6 +1178,7 @@ def ws_get_config(hass, connection, msg) -> None:
             {
                 "entry_id": entry_id,
                 "host": manager.host,
+                "title": manager.entry.title,
                 "segment": manager.segment,
                 "led_count": manager.led_count,
                 "rules": manager.rules,

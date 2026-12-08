@@ -57,7 +57,19 @@ class WledTaskmapCard extends HTMLElement {
     this._loaded = false;
   }
 
-  setConfig(config) { this._config = config || {}; }
+  setConfig(config) {
+    const changed = this._config?.entry_id !== config?.entry_id;
+    this._config = config || {};
+    if (changed && this._hass) {
+      this._entry = null;
+      this._formOpen = false;
+      this._selected.clear();
+      this._liveKey = null;
+      this._lastPoll = 0;
+      this._load();
+    }
+  }
+  static getConfigElement() { return document.createElement("wled-taskmap-card-editor"); }
   static getStubConfig() { return {}; }
   getCardSize() { return 5; }
 
@@ -75,7 +87,7 @@ class WledTaskmapCard extends HTMLElement {
   async _poll() {
     try {
       const data = await this._hass.callWS({ type: "wled_taskmap/get_config" });
-      const fresh = (data.entries || []).find((e) => e.entry_id === this._entry.entry_id);
+      const fresh = (data.entries || []).find((e) => e.entry_id === this._entry?.entry_id);
       if (!fresh) return;
       const key = JSON.stringify([fresh.active, fresh.alerting, fresh.acked, fresh.offline, fresh.pet?.mood, fresh.paused]);
       if (key !== this._liveKey) {
@@ -122,8 +134,10 @@ class WledTaskmapCard extends HTMLElement {
   }
 
   async _load() {
+    const request = this._loadRequest = (this._loadRequest || 0) + 1;
     try {
       const data = await this._hass.callWS({ type: "wled_taskmap/get_config" });
+      if (request !== this._loadRequest) return;
       const entries = data.entries || [];
       this._entry = this._config.entry_id
         ? entries.find((e) => e.entry_id === this._config.entry_id)
@@ -138,7 +152,8 @@ class WledTaskmapCard extends HTMLElement {
       }
       this._render();
     } catch (e) {
-      this.shadowRoot.innerHTML = `<ha-card><div style="padding:16px">WLED Task Map: ${e.message || e}</div></ha-card>`;
+      if (request !== this._loadRequest) return;
+      this.shadowRoot.innerHTML = `<ha-card><div style="padding:16px">WLED Task Map: ${esc(e.message || e)}</div></ha-card>`;
     }
   }
 
@@ -991,6 +1006,80 @@ class WledTaskmapCard extends HTMLElement {
   }
 }
 
+class WledTaskmapCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._entries = [];
+    this._status = "Loading WLED devices…";
+  }
+
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) this._load();
+  }
+
+  async _load() {
+    this._status = "Loading WLED devices…";
+    this._render();
+    try {
+      const data = await this._hass.callWS({ type: "wled_taskmap/get_config" });
+      this._entries = (data.entries || []).map(({ entry_id, title, host, offline }) => ({ entry_id, title, host, offline }));
+      this._status = this._entries.length ? "" : "No WLED Task Map devices found. Add the integration first.";
+    } catch (error) {
+      this._status = "Could not load WLED devices: " + (error.message || error);
+    }
+    this._render();
+  }
+
+  _render() {
+    const selected = this._config.entry_id || "";
+    const missing = selected && !this._entries.some(e => e.entry_id === selected);
+    const options = this._entries.map(e => {
+      const title = e.title || e.host || e.entry_id;
+      const label = title + (e.host && e.host !== title ? " (" + e.host + ")" : "") + (e.offline ? " — offline" : "");
+      return `<option value="${esc(e.entry_id)}" ${selected === e.entry_id ? "selected" : ""}>${esc(label)}</option>`;
+    }).join("");
+    this.shadowRoot.innerHTML = `<style>
+      :host { display:block; padding: 8px 0; color: var(--primary-text-color); }
+      label { display:block; margin-bottom:8px; font-weight:500; }
+      select { box-sizing:border-box; width:100%; padding:12px; border:1px solid var(--divider-color);
+        border-radius:6px; background:var(--card-background-color); color:var(--primary-text-color); font:inherit; }
+      .hint { margin-top:8px; color:var(--secondary-text-color); font-size: .9em; }
+      button { margin-top:12px; cursor:pointer; padding:8px; color:var(--primary-text-color); background:var(--card-background-color); border:1px solid var(--divider-color); border-radius:6px; }
+    </style>
+    <label for="device">WLED device</label>
+    <select id="device">
+      <option value="" ${!selected ? "selected" : ""}>Automatic (first configured device)</option>
+      ${missing ? `<option value="${esc(selected)}" selected>Configured device (${esc(selected)})</option>` : ""}
+      ${options}
+    </select>
+    <div class="hint">Select the WLED Task Map instance for this dashboard card. Each card can control a different device.</div>
+    ${this._status ? `<div class="hint" role="status">${esc(this._status)}</div>` : ""}
+    <button type="button" class="refresh">Refresh devices</button>`;
+    this.shadowRoot.querySelector("#device").addEventListener("change", event => {
+      const config = { ...this._config };
+      if (event.target.value) config.entry_id = event.target.value;
+      else delete config.entry_id;
+      this._config = config;
+      this.dispatchEvent(new CustomEvent("config-changed", {
+        detail: { config }, bubbles: true, composed: true,
+      }));
+    });
+    this.shadowRoot.querySelector(".refresh").addEventListener("click", () => {
+      if (this._hass) this._load();
+    });
+  }
+}
+
+customElements.define("wled-taskmap-card-editor", WledTaskmapCardEditor);
 customElements.define("wled-taskmap-card", WledTaskmapCard);
 window.customCards = window.customCards || [];
 window.customCards.push({
